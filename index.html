@@ -402,6 +402,62 @@
             .chaos-container { grid-template-areas: "header" "energy" "dp" "list"; }
             .c-dp { border-right: none; border-left: 4px solid #ff7e5f; text-align: left;}
         }
+        /* 战斗临战态势条 */
+        .combat-banner {
+            margin-top: 0.75rem;
+            padding: 0.7rem 0.9rem;
+            border-radius: 12px;
+            background: linear-gradient(135deg, rgba(255, 110, 90, 0.14), rgba(255, 175, 120, 0.12));
+            border: 1.5px solid rgba(235, 87, 87, 0.45);
+            font-size: 0.82rem;
+            color: var(--color-text-dark);
+        }
+        .combat-banner-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-weight: 700;
+            color: #c83e37;
+            margin-bottom: 0.45rem;
+        }
+        .combat-teams {
+            display: flex;
+            flex-direction: column;
+            gap: 0.35rem;
+        }
+        .combat-team-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.35rem;
+        }
+        .combat-team-lbl {
+            font-weight: 700;
+            font-size: 0.76rem;
+            min-width: 2.6rem;
+        }
+        .combat-team-lbl.is-ally { color: #2e7d4f; }
+        .combat-team-lbl.is-enemy { color: #c83e37; }
+        .combat-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.25rem;
+            padding: 0.15rem 0.5rem;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            background: rgba(255, 255, 255, 0.85);
+            border: 1px solid rgba(0, 0, 0, 0.08);
+        }
+        .combat-chip.is-ally { border-color: rgba(76, 175, 109, 0.45); color: #25663f; }
+        .combat-chip.is-enemy { border-color: rgba(235, 87, 87, 0.45); color: #b5342e; }
+        .combat-grade {
+            font-size: 0.68rem;
+            font-weight: 800;
+            padding: 0.05rem 0.32rem;
+            border-radius: 6px;
+            background: rgba(0, 0, 0, 0.07);
+        }
     </style>
     <script type="module">
         const requestAnimationFrame = window.requestAnimationFrame || window.webkitRequestAnimationFrame;
@@ -411,12 +467,13 @@
 
             const App = {
                 state: {
-                    parsedData: { user: {}, tasks: [], people: [] },
+                    parsedData: { user: {}, tasks: [], people: [], combat: { status: '未交战', allies: {}, enemies: {} } },
                     prevRenderData: {
                         name: null, title: null, psyche: null,
-                        cravingType: null, power: null, cravingVal: null,
+                        cravingType: null, power: null, powerPct: null, cravingVal: null,
                         surroundings: null, inventory: null,
-                        tasks: null, people: null, bodyState: null, fakeId: null, docStatus: null
+                        tasks: null, people: null, bodyState: null, fakeId: null, docStatus: null,
+                        combat: null
                     },
                     settings: {},
                     uniqueId: 'default',
@@ -441,6 +498,7 @@
                     },
                     containers: {
                         vitals: document.getElementById('vitals'),
+                        combatBanner: document.getElementById('combat-banner'),
                         surroundings: document.getElementById('surroundings-list'),
                         inventory: document.getElementById('inventory-grid'),
                         inventoryWrapper: document.getElementById('inventory-wrapper'),
@@ -765,6 +823,29 @@
                         peopleTableContent.appendChild(table);
                     },
 
+                    renderCombatBanner(container, combat) {
+                        if (!container) return;
+                        const status = combat && combat.status ? combat.status : '未交战';
+                        if (status !== '即将交战') {
+                            container.style.display = 'none';
+                            container.innerHTML = '';
+                            return;
+                        }
+                        const allies = Object.entries((combat && combat.allies) || {});
+                        const enemies = Object.entries((combat && combat.enemies) || {});
+                        const renderChips = (entries, cls) => entries.length
+                            ? entries.map(([n, lv]) => `<span class="combat-chip ${cls}">${n}<span class="combat-grade">${lv || '无'}</span></span>`).join('')
+                            : '<span style="color:#888;font-size:0.75rem">暂无</span>';
+                        container.innerHTML = `
+                            <div class="combat-banner-head"><span>⚔️ 战斗状态：${status}</span></div>
+                            <div class="combat-teams">
+                                <div class="combat-team-row"><span class="combat-team-lbl is-ally">我方</span>${renderChips(allies, 'is-ally')}</div>
+                                <div class="combat-team-row"><span class="combat-team-lbl is-enemy">敌方</span>${renderChips(enemies, 'is-enemy')}</div>
+                            </div>
+                        `;
+                        container.style.display = 'block';
+                    },
+
                     renderDocPanel() {
                         const { docContent } = App.elements.containers;
                         const doc = App.state.parsedData.user.doc || {};
@@ -772,17 +853,27 @@
                             docContent.innerHTML = `<div class="doc-empty-msg">⚠️ 尚未引欲 | ACCESS DENIED</div>`;
                             return;
                         }
-                        const doListHTML = (doc.do_list || []).map(e => `
+                        const doListHTML = (doc.do_list || []).map(e => {
+                            const isAwake = e.status === '唤醒' || e.status === 'awake';
+                            return `
                             <div class="do-card">
-                                <div class="do-head"><div class="do-name">${e.name}</div><div class="do-power">${e.status === 'awake' ? '⚡ 激活' : '💤 休眠'}</div></div>
+                                <div class="do-head"><div class="do-name">${e.name}</div><div class="do-power">${isAwake ? '⚡ 唤醒' : '💤 休眠'}</div></div>
                                 <div class="do-desc">${e.value}</div>
                             </div>
-                        `).join('');
+                        `;
+                        }).join('');
+                        const energyText = (doc.energy && doc.energy.cap > 0)
+                            ? `${doc.energy.available || 0} <span style="font-size:0.8em;color:#aaa">/ ${doc.energy.cap}</span>`
+                            : `${doc.energyRemain ?? 0}<span style="font-size:0.8em;color:#aaa">%</span>`;
+                        const dpTypeText = (doc.dp && doc.dp.type)
+                            ? doc.dp.type
+                            : (doc.type && doc.type !== '无' ? `${doc.type}欲宫` : '未知');
+                        const dpStateText = doc.dpState ? ` · ${doc.dpState}` : '';
                         docContent.innerHTML = `
                             <div class="chaos-container">
                                 <div class="chaos-header"><h2>DOC PROTOCOL</h2><div class="chaos-badge"><span>${doc.type || '未知'}引欲人 [ Lv.${doc.level || '?'} ]</span></div></div>
-                                <div class="chaos-block c-energy"><span class="c-label">ENERGY: ${doc.energy.type || 'N/A'}</span><span class="c-value">${doc.energy.available || 0} <span style="font-size:0.8em;color:#aaa">/ ${doc.energy.cap || 0}</span></span></div>
-                                <div class="chaos-block c-dp"><span class="c-label">DP CORE: ${doc.dp.type || '未知'}</span><span class="c-value">欲宫内已寄存 ${(doc.do_list || []).length} 个欲望体</span></div>
+                                <div class="chaos-block c-energy"><span class="c-label">ENERGY: ${(doc.energy && doc.energy.type) || doc.type || 'N/A'}</span><span class="c-value">${energyText}</span></div>
+                                <div class="chaos-block c-dp"><span class="c-label">DP CORE: ${dpTypeText}${dpStateText}</span><span class="c-value">欲宫内已寄存 ${(doc.do_list || []).length} 个欲望体</span></div>
                                 <div class="c-list"><span class="c-label" style="padding-left:10px">/// DO_MODULES</span>${doListHTML || '<span style="padding-left:10px;color:#aaa">NO MODULES DETECTED</span>'}</div>
                             </div>
                         `;
@@ -848,13 +939,20 @@
 
                             const ringChanged = (d.user.powerGrade !== prev.power) || (d.user.powerPercent !== prev.powerPct) || (d.user.cravingVal !== prev.cravingVal) || (d.user.cravingType !== prev.cravingType);
                             if (ringChanged) {
-                                if (d.user.cravingType === 'ET') text.cravingLabel.textContent = 'LSP渴求';
-                                else if (d.user.cravingType === 'LSP') text.cravingLabel.textContent = '以太渴求';
+                                const ct = String(d.user.cravingType || '');
+                                if (ct === 'ET' || ct.includes('以太')) text.cravingLabel.textContent = 'LSP渴求';
+                                else if (ct === 'LSP') text.cravingLabel.textContent = '以太渴求';
                                 else text.cravingLabel.textContent = '渴求度';
                                 this.setRingProgress(rings.power, d.user.powerPercent || 0, d.user.powerGrade);
                                 this.setRingProgress(rings.craving, d.user.cravingVal || 0, null);
                                 prev.power = d.user.powerGrade; prev.powerPct = d.user.powerPercent;
                                 prev.cravingVal = d.user.cravingVal; prev.cravingType = d.user.cravingType;
+                            }
+
+                            const combatJson = JSON.stringify(d.combat);
+                            if (combatJson !== prev.combat) {
+                                this.renderCombatBanner(containers.combatBanner, d.combat);
+                                prev.combat = combatJson;
                             }
 
                             if (d.user.surroundings !== prev.surroundings) {
@@ -883,9 +981,14 @@
                         if (!itemName) return;
 
                         try {
-                            /* 使用 MvuZod API 直接删变量 */
+                            /* 使用 MvuZod API 直接删变量（兼容新中文路径与旧英文路径） */
                             const data = Mvu.getMvuData({ type: 'message', message_id: getCurrentMessageId() });
-                            _.unset(data, `stat_data.user.Inventory.${itemName}`);
+                            if (data && data.stat_data && data.stat_data.主角 && data.stat_data.主角.物品栏) {
+                                _.unset(data, ['stat_data', '主角', '物品栏', itemName]);
+                            }
+                            if (data && data.stat_data && data.stat_data.user && data.stat_data.user.Inventory) {
+                                _.unset(data, ['stat_data', 'user', 'Inventory', itemName]);
+                            }
                             await Mvu.replaceMvuData(data, { type: 'message', message_id: getCurrentMessageId() });
 
                             /* 删除后的视觉反馈 */
@@ -947,58 +1050,83 @@
                     },
 
                     parseData(data) {
-                        const p = { user: {}, tasks: [], people: [] };
+                        const p = { user: {}, tasks: [], people: [], combat: { status: '未交战', allies: {}, enemies: {} } };
                         if (!data) return p;
 
                         const clean = this.cleanStr;
 
-                        const u = data.user || {};
-                        const doc = u.DOC || {};
-                        const dp = doc.DP || {};
+                        const u = data.主角 || data.user || {};
+                        const docNew = u.引欲体系;
+                        const docOld = u.DOC || {};
+                        const dpOld = docOld.DP || {};
 
+                        const dpState = docNew ? (docNew.欲宫状态 || '未觉醒') : (docOld.Status ? '激活' : '未觉醒');
+                        const hasDoc = docNew ? (dpState !== '未觉醒') : Boolean(docOld.Status);
+                        const energyType = docNew ? (docNew.能量类型 || '无') : (docOld.type || '无');
+                        const level = docNew ? (docNew.引欲等级 || '无') : (docOld.level || '?');
+                        const levelPct = docNew ? parseInt(docNew.等级进度 || 0) : parseInt(docOld.Level_Percentage || 0);
+                        const energyRemain = docNew ? parseInt(docNew.能量余量 || 0) : 0;
+                        const cravingVal = docNew ? parseInt(docNew.渴求值 || 0) : parseInt(dpOld.estrus || 0);
+
+                        const rawDO = (docNew && docNew.欲望体) || dpOld.DO || {};
                         const doList = [];
-                        if (dp.DO) {
-                            Object.entries(dp.DO).forEach(([name, ddata]) => {
-                                doList.push({
-                                    name: clean(name),
-                                    value: clean(ddata.value),
-                                    status: ddata.status || 'sleep'
-                                });
+                        Object.entries(rawDO).forEach(([name, ddata]) => {
+                            if (!ddata || typeof ddata !== 'object') return;
+                            doList.push({
+                                name: clean(name),
+                                value: clean(ddata.能力描述 !== undefined ? ddata.能力描述 : ddata.value),
+                                status: ddata.状态 || ddata.status || '休眠'
                             });
-                        }
+                        });
 
                         p.user = {
-                            name: clean(u.name),
-                            identity: clean(u.identity),
-                            fakeIdentity: clean(u.fake_identity),
-                            bodyState: clean(u.body_state),
-                            surroundings: clean(u.surroundings),
-                            psyche: clean(u.Psychological_description),
-                            inventory: u.Inventory || {},
-                            powerGrade: doc.level || '?',
-                            powerPercent: parseInt(doc.Level_Percentage || 0),
-                            cravingType: doc.type,
-                            cravingVal: parseInt(dp.estrus || 0),
+                            name: clean(u.姓名 !== undefined ? u.姓名 : u.name),
+                            identity: clean(u.真实身份 !== undefined ? u.真实身份 : u.identity),
+                            fakeIdentity: clean(u.伪装身份 !== undefined ? u.伪装身份 : u.fake_identity),
+                            bodyState: clean(u.身体状态 !== undefined ? u.身体状态 : u.body_state),
+                            surroundings: clean(u.周围环境 !== undefined ? u.周围环境 : u.surroundings),
+                            psyche: clean(u.心理描写 !== undefined ? u.心理描写 : u.Psychological_description),
+                            inventory: u.物品栏 || u.Inventory || {},
+                            powerGrade: level,
+                            powerPercent: isNaN(levelPct) ? 0 : levelPct,
+                            cravingType: energyType,
+                            cravingVal: isNaN(cravingVal) ? 0 : cravingVal,
                             doc: {
-                                status: doc.Status, type: doc.type, level: doc.level,
-                                energy: doc.energy || {}, dp: dp.status !== undefined ? { status: dp.status, type: dp.type } : {},
+                                status: hasDoc,
+                                dpState: dpState,
+                                type: energyType,
+                                level: level,
+                                energyRemain: isNaN(energyRemain) ? 0 : energyRemain,
+                                energy: docOld.energy || {},
+                                dp: dpOld.status !== undefined ? { status: dpOld.status, type: dpOld.type } : {},
                                 do_list: doList
                             }
                         };
-                        const t = data.tasks || {};
+
+                        const combatRaw = data.战斗 || {};
+                        p.combat = {
+                            status: clean(combatRaw.状态 || '未交战'),
+                            allies: combatRaw.我方队伍 || {},
+                            enemies: combatRaw.敌方队伍 || {}
+                        };
+
+                        const t = data.任务 || data.tasks || {};
                         Object.entries(t).forEach(([key, val]) => {
+                            if (!val || typeof val !== 'object') return;
                             p.tasks.push({
                                 id: key,
-                                title: clean(val.title),
-                                brief: clean(val.brief),
-                                deadline: val.deadline,
-                                reward: val.reward,
-                                status: clean(val.status),
-                                grade: val.grade || '无'
+                                title: clean(val.title || key),
+                                brief: clean(val.简述 !== undefined ? val.简述 : val.brief),
+                                deadline: val.期限 !== undefined ? val.期限 : val.deadline,
+                                reward: val.报酬 !== undefined ? val.报酬 : val.reward,
+                                status: clean(val.状态 !== undefined ? val.状态 : val.status),
+                                grade: val.难度 || val.grade || '无'
                             });
                         });
-                        const chars = data.characters || {};
+
+                        const chars = data.角色 || data.characters || {};
                         Object.entries(chars).forEach(([key, val]) => {
+                            if (!val || typeof val !== 'object') return;
                             p.people.push({
                                 name: clean(key),
                                 mood: clean(val.心理),
@@ -1126,6 +1254,7 @@
                     <div class="progress-ring" id="power-level-ring"><div class="progress-ring-wrapper"><svg class="progress-ring__svg" viewBox="0 0 100 100"><circle class="progress-ring__track" stroke-width="10" fill="transparent" r="45" cx="50" cy="50"/><circle class="progress-ring__bar" stroke-width="10" fill="transparent" r="45" cx="50" cy="50"/></svg><div class="progress-ring__text"><span class="grade">--</span><span class="percent">--%</span></div></div><div class="progress-ring__label">引欲等级</div></div>
                     <div class="progress-ring" id="craving-ring"><div class="progress-ring-wrapper"><svg class="progress-ring__svg" viewBox="0 0 100 100"><circle class="progress-ring__track" stroke-width="10" fill="transparent" r="45" cx="50" cy="50"/><circle class="progress-ring__bar" stroke-width="10" fill="transparent" r="45" cx="50" cy="50"/></svg><div class="progress-ring__text"><span class="percent">--%</span></div></div><div id="craving-label" class="progress-ring__label">...</div></div>
                 </div>
+                <div id="combat-banner" class="combat-banner" style="display:none"></div>
 
                 <div class="section">
                      <div class="section-title">🧠 心理活动</div>
