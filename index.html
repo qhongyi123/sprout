@@ -90,6 +90,31 @@
         .status-card.perf-mode .card-content { background: #ffffff; }
         .status-card.perf-mode .avatar:hover { box-shadow: none !important; transform: none !important; }
 
+        /* 初始变量仅展示静态说明，不改动变量或销毁原有面板。 */
+        .story-waiting { display: none; }
+        .status-card.is-awaiting-story::before { display: none; animation: none; }
+        .status-card.is-awaiting-story .card-content {
+            background: radial-gradient(ellipse at top, rgba(46,204,113,0.08), transparent 75%), var(--bg-content);
+        }
+        .status-card.is-awaiting-story #ui-structure,
+        .status-card.is-awaiting-story #settings-toggle,
+        .status-card.is-awaiting-story #people-toggle { display: none; }
+        .status-card.is-awaiting-story .story-waiting {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 1.1rem; min-height: 180px; padding: 1.5rem 0.5rem;
+            text-align: center; box-sizing: border-box;
+        }
+        .story-waiting-icon {
+            display: grid; place-items: center; width: 72px; height: 72px;
+            border-radius: 50%; font-size: 2rem; line-height: 1;
+            background: var(--bg-ring); border: 1px solid var(--color-border);
+            box-shadow: 0 0 0 8px rgba(46,204,113,0.035);
+        }
+        .story-waiting p {
+            margin: 0; color: var(--color-text-light); font-size: 0.95rem;
+            line-height: 1.8; overflow-wrap: anywhere;
+        }
+
         /* 5. 组件样式 - 头部区域 */
         .header { display: flex; align-items: center; margin-bottom: var(--section-gap); transition: all 0.4s ease; }
         .avatar {
@@ -897,6 +922,23 @@
                          container.appendChild(fragment);
                     },
 
+                    isInitialStoryData(d) {
+                        // 正常、未交战等默认状态不作为剧情已开始的依据。
+                        const defaults = new Set(['', '未知', 'unknown', '无', '暂无', '暂无物品', '当前无任务',
+                            '正常', '未交战', '未觉醒', '休眠', '未激活', '未开始', '未设置', '未命名',
+                            '待定', '...', '…', '--', '?', '0']);
+                        const meaningful = value => {
+                            if (value == null || value === false || value === 0) return false;
+                            if (Array.isArray(value)) return value.some(meaningful);
+                            if (typeof value === 'object') return Object.values(value).some(meaningful);
+                            return !defaults.has(String(value).trim().toLowerCase());
+                        };
+                        const u = d.user || {};
+                        return ![u.name, u.identity, u.fakeIdentity, u.bodyState, u.psyche, u.surroundings,
+                            u.inventory, d.tasks, d.people, d.combat, u.doc && u.doc.status]
+                            .some(meaningful);
+                    },
+
                     updateAll() {
                         const d = App.state.parsedData;
                         const prev = App.state.prevRenderData;
@@ -905,6 +947,7 @@
                         if (!d || !d.user) return;
 
                         requestAnimationFrame(() => {
+                            App.elements.statusCard.classList.toggle('is-awaiting-story', this.isInitialStoryData(d));
                             if (d.user.name !== prev.name) { text.name.textContent = d.user.name || 'Unknown'; prev.name = d.user.name; }
 
                             if (d.user.identity !== prev.title) {
@@ -1236,8 +1279,12 @@
 </head>
 <body>
 <!-- disable-default-loading -->
-    <div id="status-card-wrapper" class="status-card perf-mode">
+    <div id="status-card-wrapper" class="status-card perf-mode is-awaiting-story">
         <div class="card-content">
+            <div class="story-waiting" role="status" aria-live="polite">
+                <span class="story-waiting-icon" aria-hidden="true">🌱</span>
+                <p>状态栏将在开始剧情后自动显示。</p>
+            </div>
             <div id="ui-structure">
                 <div class="header">
                     <div id="avatar" class="avatar user_avatar"><span id="avatar-placeholder" class="avatar-placeholder">更换头像</span></div>
