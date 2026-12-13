@@ -93,8 +93,12 @@
         /* 初始变量仅展示静态说明，不改动变量或销毁原有面板。 */
         .story-waiting { display: none; }
         .status-card.is-awaiting-story::before { display: none; animation: none; }
+        .status-card.is-awaiting-story,
+        .status-card.perf-mode.is-awaiting-story {
+            background: transparent; border: 0; box-shadow: none; backdrop-filter: none;
+        }
         .status-card.is-awaiting-story .card-content {
-            background: radial-gradient(ellipse at top, rgba(46,204,113,0.08), transparent 75%), var(--bg-content);
+            background: transparent; border-radius: 0;
         }
         .status-card.is-awaiting-story #ui-structure,
         .status-card.is-awaiting-story #settings-toggle,
@@ -107,8 +111,7 @@
         .story-waiting-icon {
             display: grid; place-items: center; width: 72px; height: 72px;
             border-radius: 50%; font-size: 2rem; line-height: 1;
-            background: var(--bg-ring); border: 1px solid var(--color-border);
-            box-shadow: 0 0 0 8px rgba(46,204,113,0.035);
+            background: transparent; border: 0; box-shadow: none;
         }
         .story-waiting p {
             margin: 0; color: var(--color-text-light); font-size: 0.95rem;
@@ -947,7 +950,7 @@
                         if (!d || !d.user) return;
 
                         requestAnimationFrame(() => {
-                            App.elements.statusCard.classList.toggle('is-awaiting-story', this.isInitialStoryData(d));
+                            App.elements.statusCard.classList.toggle('is-awaiting-story', App.state.hasVariableData && this.isInitialStoryData(d));
                             if (d.user.name !== prev.name) { text.name.textContent = d.user.name || 'Unknown'; prev.name = d.user.name; }
 
                             if (d.user.identity !== prev.title) {
@@ -1070,11 +1073,33 @@
                 },
 
                 parsers: {
-                    getVariableData() {
-                        /* 通过 getAllVariables() 获取 mvuzod 变量，路径需加 stat_data 前缀 */
-                        try {
-                            return _.get(getAllVariables(), 'stat_data', {});
-                        } catch (e) { return {}; }
+                    getVariableData(eventData) {
+                        // 楼层 MVU 数据优先，不能把读取失败误判为初始状态。
+                        const unwrap = value => {
+                            const data = value && (value.stat_data || value);
+                            return data && typeof data === 'object' &&
+                                ['主角', 'user', '任务', 'tasks', '角色', 'characters', '战斗'].some(key => key in data)
+                                ? data : null;
+                        };
+                        const sources = [];
+                        if (eventData) sources.push(() => eventData);
+                        if (typeof Mvu.getMvuData === 'function') {
+                            if (typeof getCurrentMessageId === 'function') {
+                                sources.push(() => Mvu.getMvuData({ type: 'message', message_id: getCurrentMessageId() }));
+                            }
+                            sources.push(() => Mvu.getMvuData({ type: 'message', message_id: 'latest' }));
+                        }
+                        if (typeof getVariables === 'function') {
+                            sources.push(() => getVariables({ type: 'message', message_id: typeof getCurrentMessageId === 'function' ? getCurrentMessageId() : 'latest' }));
+                        }
+                        if (typeof getAllVariables === 'function') sources.push(() => getAllVariables());
+                        for (const read of sources) {
+                            try {
+                                const data = unwrap(read());
+                                if (data) return data;
+                            } catch (error) { console.debug('Status variable source unavailable:', error); }
+                        }
+                        return null;
                     },
 
                     cleanStr(str) {
@@ -1182,9 +1207,10 @@
                     }
                 },
 
-                refreshData() {
-                    const rawVarData = this.parsers.getVariableData();
-                    this.state.parsedData = this.parsers.parseData(rawVarData);
+                refreshData(eventData) {
+                    const rawVarData = this.parsers.getVariableData(eventData);
+                    this.state.hasVariableData = rawVarData !== null;
+                    this.state.parsedData = this.parsers.parseData(rawVarData || {});
                     if(this.state.parsedData.user.name) this.state.uniqueId = this.state.parsedData.user.name.replace(/\s/g, '');
                     this.ui.updateAll();
                 },
@@ -1256,6 +1282,10 @@
 
                 async init() {
                     try {
+                        // 先订阅，头像数据库不可用也不应阻止剧情变量刷新。
+                        eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, (data) => {
+                            this.refreshData(data);
+                        });
                         this.refreshData();
                         this.settings.load();
                         this.bindEvents();
@@ -1263,10 +1293,7 @@
                         const avatarFile = await this.db.load(this.state.uniqueId);
                         this.ui.updateAvatar(avatarFile);
 
-                        /* 监听 MvuZod 变量更新事件，自动刷新 UI */
-                        eventOn(Mvu.events.VARIABLE_UPDATE_ENDED, () => {
-                            this.refreshData();
-                        });
+
                     } catch(error) { console.error("Init Error:", error); }
                 }
             };
@@ -1279,7 +1306,7 @@
 </head>
 <body>
 <!-- disable-default-loading -->
-    <div id="status-card-wrapper" class="status-card perf-mode is-awaiting-story">
+    <div id="status-card-wrapper" class="status-card perf-mode">
         <div class="card-content">
             <div class="story-waiting" role="status" aria-live="polite">
                 <span class="story-waiting-icon" aria-hidden="true">🌱</span>
